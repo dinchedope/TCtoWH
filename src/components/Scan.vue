@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { openDB } from 'idb'
 
 // ---- IndexedDB настройки ----
@@ -20,7 +20,6 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
       store.createIndex('box', 'box')
       store.createIndex('ean', 'ean')
       // уникальный индекс для пары (box, ean)
-      store.createIndex('box_ean', ['box', 'ean'], { unique: true })
     }
 
     // таблица для текущей "сессии"
@@ -101,18 +100,15 @@ const handleDone = async () => {
     scan2.value = ''
     firstInput.value?.focus()
   } catch (e) {
-    // если был дубль по (box, ean)
-    if (e.name === 'ConstraintError') {
-      showMessage(
-        `Дубликат: такая пара EAN (${ean}) уже существует в Box ${box}.`,
-        'error',
-      )
-    } else {
+
       console.error(e)
       showMessage('Ошибка при сохранении в базу.', 'error')
-    }
+    
   }
 }
+
+const sortBy = ref(null) // null | 'id' | 'box' | 'ean' | 'createdAt'
+const sortDir = ref('desc') // 'asc' | 'desc'
 
 // очистить только СЕССИЮ (не всю историю!)
 const clearSession = async () => {
@@ -122,6 +118,69 @@ const clearSession = async () => {
   sessionScans.value = []
   showMessage('Сессионные данные очищены.', 'info')
 }
+
+const setSort = (field) => {
+  if (sortBy.value === field) {
+    // переключаем направление
+    sortDir.value = sortDir.value === 'desc' ? 'asc' : 'desc'
+  } else {
+    // выбираем новую колонку, начинаем с убывания
+    sortBy.value = field
+    sortDir.value = 'desc'
+  }
+}
+
+const sortIndicator = (field) => {
+  if (sortBy.value !== field) return ''
+  return sortDir.value === 'desc' ? '▼' : '▲'
+}
+
+const applyFilterAndSort = (itemsRef) =>
+  computed(() => {
+    const items = itemsRef.value ?? []
+    let result = items
+    if (!sortBy.value) {
+      // сортировка не выбрана — возвращаем как есть (после фильтра)
+      return result
+    }
+
+    const dir = sortDir.value === 'asc' ? 1 : -1
+
+    return [...result].sort((a, b) => {
+      let av
+      let bv
+
+      switch (sortBy.value) {
+        case 'id':
+          av = a.id ?? 0
+          bv = b.id ?? 0
+          break
+        case 'box':
+          av = (a.box ?? '').toString().toLowerCase()
+          bv = (b.box ?? '').toString().toLowerCase()
+          break
+        case 'ean':
+          av = (a.ean ?? '').toString().toLowerCase()
+          bv = (b.ean ?? '').toString().toLowerCase()
+          break
+        case 'createdAt':
+        default:
+          av = a.createdAt ? new Date(a.createdAt).getTime() : 0
+          bv = b.createdAt ? new Date(b.createdAt).getTime() : 0
+          break
+      }
+
+      if (av < bv) return -1 * dir
+      if (av > bv) return 1 * dir
+      return 0
+    })
+  })
+
+
+const sessionScansView = applyFilterAndSort(sessionScans)
+
+
+// const scansView = applyFilterAndSort(scans)
 </script>
 
 <template>
@@ -193,15 +252,28 @@ Box number: {{ scan2 }}
       <table class="table table-sm table-striped table-dark align-middle">
         <thead>
           <tr>
-            <th>#</th>
-            <th>EAN</th>
-            <th>Box</th>
-            <th>Когда</th>
+            <th class="sortable" @click="setSort('id')">
+                ID <span class="sort-indicator">{{ sortIndicator('id') }}</span>
+              </th>
+              <th class="sortable" @click="setSort('ean')">
+                EAN
+                <span class="sort-indicator">{{ sortIndicator('ean') }}</span>
+              </th>
+              <th class="sortable" @click="setSort('box')">
+                Box
+                <span class="sort-indicator">{{ sortIndicator('box') }}</span>
+              </th>
+              <th class="sortable" @click="setSort('createdAt')">
+                Когда
+                <span class="sort-indicator">
+                  {{ sortIndicator('createdAt') }}
+                </span>
+              </th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, index) in sessionScans" :key="row.id">
-            <td>{{ index + 1 }}</td>
+          <tr v-for="(row, index) in sessionScansView" :key="row.id">
+            <td>{{ row.id }}</td>
             <td>{{ row.ean }}</td>
             <td>{{ row.box }}</td>
             <td>{{ new Date(row.createdAt).toLocaleString() }}</td>
@@ -227,5 +299,9 @@ Box number: {{ scan2 }}
   font-size: 1.2rem;
   width: 50px;
   font-weight: bold;
+}
+.sort-indicator {
+  font-size: 0.75rem;
+  margin-left: 4px;
 }
 </style>
