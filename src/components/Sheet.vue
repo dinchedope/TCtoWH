@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
 import { openDB } from 'idb'
-import * as XLSX from 'xlsx' // ← вот это добавили
+import * as XLSX from 'xlsx' // added for Excel export
 
 const DB_NAME = 'scanner-db'
 const DB_VERSION = 2
@@ -10,7 +10,7 @@ const STORE_SESSION = 'session_scans'
 
 const dbPromise = openDB(DB_NAME, DB_VERSION, {
   upgrade(db) {
-    // главная таблица
+    // main store
     if (!db.objectStoreNames.contains(STORE_SCANS)) {
       const scansStore = db.createObjectStore(STORE_SCANS, {
         keyPath: 'id',
@@ -21,7 +21,7 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
       scansStore.createIndex('box_ean', ['box', 'ean'], { unique: true })
     }
 
-    // таблица сессии (id даём сами)
+    // session store (custom ids)
     if (!db.objectStoreNames.contains(STORE_SESSION)) {
       const sessionStore = db.createObjectStore(STORE_SESSION, {
         keyPath: 'id',
@@ -32,23 +32,23 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
   },
 })
 
-// --- реактивные данные ---
-const sessionScans = ref([]) // сырые записи сессии
-const scans = ref([])        // сырые записи истории
+// --- reactive state ---
+const sessionScans = ref([]) // raw session records
+const scans = ref([])        // raw history records
 
 const message = ref('')
 const messageType = ref('') // 'info' | 'error'
 const sessionCollapsed = ref(false)
 
-// фильтр
+// filter
 const filterField = ref('')  // '', 'id', 'box', 'ean', 'createdAt'
-const filterValue = ref('')  // строка поиска
+const filterValue = ref('')  // search string
 
-// сортировка
+// sorting
 const sortBy = ref(null)     // null | 'id' | 'box' | 'ean' | 'createdAt'
 const sortDir = ref('desc')  // 'asc' | 'desc'
 
-// --- загрузка из IndexedDB ---
+// --- load data from IndexedDB ---
 const loadSessionScans = async () => {
   const db = await dbPromise
   sessionScans.value = (await db.getAll(STORE_SESSION)) ?? []
@@ -69,14 +69,14 @@ const showMessage = (text, type = 'info') => {
 }
 
 const clearSession = async () => {
-  if (!confirm('Очистить данные текущей сессии? История не тронется.')) return
+  if (!confirm('Clear current session data? History will stay untouched.')) return
   const db = await dbPromise
   await db.clear(STORE_SESSION)
   sessionScans.value = []
-  showMessage('Сессионные данные очищены.', 'info')
+  showMessage('Session data cleared.', 'info')
 }
 
-// --- сортировка по клику по заголовку ---
+// --- table sorting helpers ---
 const setSort = (field) => {
   if (sortBy.value === field) {
     sortDir.value = sortDir.value === 'desc' ? 'asc' : 'desc'
@@ -91,7 +91,7 @@ const sortIndicator = (field) => {
   return sortDir.value === 'desc' ? '▼' : '▲'
 }
 
-// --- фильтрация + сортировка ---
+// --- filtering + sorting ---
 const applyFilterAndSort = (itemsRef) =>
   computed(() => {
     const items = Array.isArray(itemsRef.value) ? itemsRef.value : []
@@ -100,7 +100,7 @@ const applyFilterAndSort = (itemsRef) =>
     const raw = filterValue.value.trim()
     const q = raw.toLowerCase()
 
-    // фильтр
+    // filtering
     let filtered = items
 
     if (field && raw) {
@@ -130,7 +130,7 @@ const applyFilterAndSort = (itemsRef) =>
       })
     }
 
-    // сортировка
+    // sorting
     if (!sortBy.value) return filtered
 
     const dir = sortDir.value === 'asc' ? 1 : -1
@@ -168,13 +168,13 @@ const applyFilterAndSort = (itemsRef) =>
 const sessionScansView = applyFilterAndSort(sessionScans)
 const scansView = applyFilterAndSort(scans)
 
-// --- экспорт всей истории scans в Excel ---
+// --- export entire scan history to Excel ---
 const exportScansToExcel = async () => {
   const db = await dbPromise
   const allScans = await db.getAll(STORE_SCANS)
 
   if (!allScans.length) {
-    showMessage('В базе нет записей для экспорта.', 'error')
+    showMessage('No records available for export.', 'error')
     return
   }
 
@@ -210,15 +210,15 @@ const exportScansToExcel = async () => {
   a.remove()
   URL.revokeObjectURL(url)
 
-  showMessage('Excel-файл с полной историей scans сохранён.', 'info')
+  showMessage('Excel file with full scan history saved.', 'info')
 }
 </script>
 
 <template>
   <div class="container">
-    <h1 class="mb-3">Просмотр данных сканирования</h1>
+    <h1 class="mb-3">Scan Data Overview</h1>
 
-    <!-- Сообщения -->
+    <!-- Messages -->
     <div v-if="message" class="mb-3">
       <div
         class="alert"
@@ -231,32 +231,32 @@ const exportScansToExcel = async () => {
       </div>
     </div>
 
-    <!-- Фильтр -->
+    <!-- Filter -->
     <section class="mb-4">
-      <h2 class="h5 mb-2">Фильтр</h2>
+      <h2 class="h5 mb-2">Filter</h2>
       <div class="row g-2 align-items-end">
         <div class="col-sm-4">
-          <label class="form-label">Фильтровать по</label>
+          <label class="form-label">Filter by</label>
           <select
             v-model="filterField"
             class="form-select"
             @change="filterValue = ''"
           >
-            <option value="">Без фильтра</option>
-            <option value="id">Номеру записи (ID)</option>
+            <option value="">No filter</option>
+            <option value="id">Record ID</option>
             <option value="box">Box</option>
             <option value="ean">EAN</option>
-            <option value="createdAt">Времени</option>
+            <option value="createdAt">Timestamp</option>
           </select>
         </div>
         <div class="col-sm-8">
-          <label class="form-label">Значение фильтра</label>
+          <label class="form-label">Filter value</label>
           <input
             v-model="filterValue"
             type="text"
             class="form-control"
             :disabled="!filterField"
-            placeholder="Введите значение для выбранного поля"
+            placeholder="Enter value for the selected field"
           />
         </div>
       </div>
@@ -264,23 +264,23 @@ const exportScansToExcel = async () => {
 
     <hr />
 
-    <!-- Текущая сессия -->
+    <!-- Current session -->
     <section class="mb-4">
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <h2 class="h4 mb-0">Текущая сессия</h2>
-        <div class="d-flex gap-2">
+        <h2 class="h4 mb-0">Current session</h2>
+        <div class="d-flex gap-5">
           <button
             class="btn btn-sm btn-outline-danger"
             @click="clearSession"
             :disabled="!sessionScans.length"
           >
-            Очистить сессию
+            Clear session
           </button>
           <button
             class="btn btn-sm btn-outline-light"
             @click="sessionCollapsed = !sessionCollapsed"
           >
-            {{ sessionCollapsed ? 'Показать' : 'Свернуть' }}
+            {{ sessionCollapsed ? 'Show' : 'Hide' }}
           </button>
         </div>
       </div>
@@ -305,7 +305,7 @@ const exportScansToExcel = async () => {
                 <span class="sort-indicator">{{ sortIndicator('box') }}</span>
               </th>
               <th class="sortable" @click="setSort('createdAt')">
-                Когда
+                When
                 <span class="sort-indicator">
                   {{ sortIndicator('createdAt') }}
                 </span>
@@ -323,23 +323,23 @@ const exportScansToExcel = async () => {
           </tbody>
         </table>
         <p v-else class="text-muted">
-          Под текущим фильтром в этой сессии нет записей.
+          No records in this session under the current filter.
         </p>
       </div>
     </section>
 
     <hr />
 
-    <!-- Вся история -->
+    <!-- Full history -->
     <section class="mb-4">
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <h2 class="h4 mb-0">Вся история (scans)</h2>
+        <h2 class="h4 mb-0">Full history (scans)</h2>
         <button
           class="btn btn-sm btn-success"
           @click="exportScansToExcel"
           :disabled="!scans.length"
         >
-          Скачать Excel
+          Download Excel
         </button>
       </div>
 
@@ -360,7 +360,7 @@ const exportScansToExcel = async () => {
               Box <span class="sort-indicator">{{ sortIndicator('box') }}</span>
             </th>
             <th class="sortable" @click="setSort('createdAt')">
-              Когда
+              When
               <span class="sort-indicator">
                 {{ sortIndicator('createdAt') }}
               </span>
@@ -378,7 +378,7 @@ const exportScansToExcel = async () => {
         </tbody>
       </table>
       <p v-else class="text-muted">
-        Под текущим фильтром в истории нет записей.
+        No records in history under the current filter.
       </p>
     </section>
   </div>

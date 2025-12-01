@@ -2,16 +2,16 @@
 import { ref, onMounted, computed } from 'vue'
 import { openDB } from 'idb'
 
-// ---- IndexedDB настройки ----
+// ---- IndexedDB setup ----
 const DB_NAME = 'scanner-db'
 const DB_VERSION = 2
 const STORE_SCANS = 'scans'
 const STORE_SESSION = 'session_scans'
 
-// открываем / создаём БД
+// open / create DB
 const dbPromise = openDB(DB_NAME, DB_VERSION, {
   upgrade(db, oldVersion) {
-    // основная таблица со всеми сканами
+    // main store with all scans
     if (!db.objectStoreNames.contains(STORE_SCANS)) {
       const store = db.createObjectStore(STORE_SCANS, {
         keyPath: 'id',
@@ -19,10 +19,10 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
       })
       store.createIndex('box', 'box')
       store.createIndex('ean', 'ean')
-      // уникальный индекс для пары (box, ean)
+      // unique index for (box, ean)
     }
 
-    // таблица для текущей "сессии"
+    // store for current session
     if (!db.objectStoreNames.contains(STORE_SESSION)) {
       const store = db.createObjectStore(STORE_SESSION, {
         keyPath: 'id',
@@ -34,21 +34,21 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
   },
 })
 
-// ---- реактивное состояние ----
+// ---- reactive state ----
 const scan1 = ref('') // EAN
 const scan2 = ref('') // Box
 
 const firstInput = ref(null)
 const secondInput = ref(null)
 
-// список только текущей сессии
+// session-only list
 const sessionScans = ref([])
 
-// сообщение пользователю (ошибка / инфо)
+// user-facing message (error/info)
 const message = ref('')
 const messageType = ref('') // 'error' | 'info' | ''
 
-// загружаем сессионные строки при старте
+// pre-load session rows on mount
 const loadSessionScans = async () => {
   const db = await dbPromise
   sessionScans.value = await db.getAll(STORE_SESSION)
@@ -68,7 +68,7 @@ const showMessage = (text, type = 'info') => {
   messageType.value = type
 }
 
-// основное действие: добавить запись
+// primary action: add a record
 const handleDone = async () => {
   const ean = scan1.value.trim()
   const box = scan2.value.trim()
@@ -83,26 +83,26 @@ const handleDone = async () => {
   }
 
   try {
-    // 1) Пытаемся добавить в основную таблицу (история)
-    // здесь сработает уникальный индекс и кинет ошибку на дубль
+    // 1) attempt to add to the main store (history)
+    // unique index will throw on duplicates
     const id = await db.add(STORE_SCANS, record)
 
-    // 2) Если всё хорошо — добавляем в сессионную таблицу
+    // 2) add to the session store
     const sessionId = await db.add(STORE_SESSION, record)
 
-    // 3) Обновляем локальное состояние (только сессия)
+    // 3) update local state (session only)
     sessionScans.value.push({ ...record, id: sessionId })
 
-    showMessage(`Добавлено: EAN ${ean} → Box ${box}`, 'info')
+    showMessage(`Added: EAN ${ean} → Box ${box}`, 'info')
 
-    // очистка полей и фокус
+    // reset fields and focus
     scan1.value = ''
     scan2.value = ''
     firstInput.value?.focus()
   } catch (e) {
 
       console.error(e)
-      showMessage('Ошибка при сохранении в базу.', 'error')
+      showMessage('Failed to save record.', 'error')
     
   }
 }
@@ -110,21 +110,21 @@ const handleDone = async () => {
 const sortBy = ref(null) // null | 'id' | 'box' | 'ean' | 'createdAt'
 const sortDir = ref('desc') // 'asc' | 'desc'
 
-// очистить только СЕССИЮ (не всю историю!)
+// clear only the session (keep history)
 const clearSession = async () => {
-  if (!confirm('Очистить данные текущей сессии? История не тронется.')) return
+  if (!confirm('Clear current session data? History will stay untouched.')) return
   const db = await dbPromise
   await db.clear(STORE_SESSION)
   sessionScans.value = []
-  showMessage('Сессионные данные очищены.', 'info')
+  showMessage('Session data cleared.', 'info')
 }
 
 const setSort = (field) => {
   if (sortBy.value === field) {
-    // переключаем направление
+    // toggle direction
     sortDir.value = sortDir.value === 'desc' ? 'asc' : 'desc'
   } else {
-    // выбираем новую колонку, начинаем с убывания
+    // choose a new column, default to desc
     sortBy.value = field
     sortDir.value = 'desc'
   }
@@ -140,7 +140,7 @@ const applyFilterAndSort = (itemsRef) =>
     const items = itemsRef.value ?? []
     let result = items
     if (!sortBy.value) {
-      // сортировка не выбрана — возвращаем как есть (после фильтра)
+      // no sorting requested — return as-is (after filtering)
       return result
     }
 
@@ -185,12 +185,12 @@ const sessionScansView = applyFilterAndSort(sessionScans)
 
 <template>
   <div class="container">
-    <h1 class="mb-3">Сканер-форма</h1>
+    <h1 class="mb-3">Scanner form</h1>
 
     <div class="field-wrapper">
       <p>EAN</p>
       <input
-        ref="firstInput"
+        ref="firstInput"    
         v-model="scan1"
         type="text"
         class="form-control mb-3"
@@ -213,12 +213,8 @@ const sessionScansView = applyFilterAndSort(sessionScans)
       />
     </div>
 
-    <pre class="mt-3">
-EAN: {{ scan1 }}
-Box number: {{ scan2 }}
-    </pre>
 
-    <div class="mb-3">
+    <div class="d-flex justify-content-between mb-3">
       <button class="btn btn-primary me-2" @click="handleDone">
         Confirm
       </button>
@@ -227,11 +223,11 @@ Box number: {{ scan2 }}
         @click="clearSession"
         :disabled="!sessionScans.length"
       >
-        Очистить текущую сессию
+        Clear current session
       </button>
     </div>
 
-    <!-- Сообщение пользователю -->
+    <!-- User message -->
     <div v-if="message" class="mb-3">
       <div
         class="alert"
@@ -246,9 +242,9 @@ Box number: {{ scan2 }}
 
     <hr />
 
-    <!-- Список только текущей сессии -->
+    <!-- Session-only list -->
     <div v-if="sessionScans.length">
-      <h2 class="h4 mb-2">Текущая сессия</h2>
+      <h2 class="h4 mb-2">Current session</h2>
       <table class="table table-sm table-striped table-dark align-middle">
         <thead>
           <tr>
@@ -264,7 +260,7 @@ Box number: {{ scan2 }}
                 <span class="sort-indicator">{{ sortIndicator('box') }}</span>
               </th>
               <th class="sortable" @click="setSort('createdAt')">
-                Когда
+                When
                 <span class="sort-indicator">
                   {{ sortIndicator('createdAt') }}
                 </span>
@@ -281,7 +277,7 @@ Box number: {{ scan2 }}
         </tbody>
       </table>
     </div>
-    <p v-else class="text-muted">В этой сессии пока ничего не добавлено.</p>
+    <p v-else class="text-muted">This session is empty so far.</p>
   </div>
 </template>
 
