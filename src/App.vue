@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import Sheet from './components/Sheet.vue'
+import Header from './components/Header.vue'
 </script>
 
 <template>
-  <div>
-    <Sheet></Sheet>
-  </div>
+  <Header></Header>
+  <router-view />
+
+
 </template>
 
 <style scoped>

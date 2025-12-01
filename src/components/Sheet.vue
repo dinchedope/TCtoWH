@@ -3,11 +3,22 @@
 </script>
 
 <template>
-  <div>
-    <table border="1">
+  <div class="container">
+    <table class="table table-dark table-striped table-bordered table-hover">
+      <thead>
+        <tr>
+          <th >EAN</th>
+          <th>Box number</th>
+        </tr>
+      </thead>
+    <tbody>
       <tr>
-        <th>EAN</th>
-        <th>Box number</th>
+        <td>1234567890123</td>
+        <td>000004050</td>
+      </tr>
+      <tr>
+        <td>1234567890123</td>
+        <td>000004050</td>
       </tr>
       <tr>
         <td>1234567890123</td>
@@ -17,17 +28,44 @@
         <td>1234567890123</td>
         <td>000004050</td>
       </tr>
+      <tr>
+        <td>1234567890123</td>
+        <td>000004050</td>
+      </tr>
+      <tr>
+        <td>1234567890123</td>
+        <td>000004050</td>
+      </tr>
+      <tr>
+        <td>1234567890123</td>
+        <td>000004050</td>
+      </tr>
+      <tr>
+        <td>1234567890123</td>
+        <td>000004050</td>
+      </tr>
+      <tr>
+        <td>1234567890123</td>
+        <td>000004050</td>
+      </tr>
+      
+    </tbody>
     </table>
   </div>
 </template>
 
 <style scoped>
-table{
-  border: white;
+
+.container{
+  margin-top: 20px;
+  width: 100%;
+  display: flex;
+  justify-content: center;
 }
-th,
-td{
-  padding: 10px;
+.table{
+  width: fit-content;
 }
+
+
 
 </style>
