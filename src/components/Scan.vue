@@ -1,17 +1,31 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted } from 'vue'
 import { openDB } from 'idb'
 
-// --- IndexedDB настройка ---
+// ---- IndexedDB настройки ----
 const DB_NAME = 'scanner-db'
-const DB_VERSION = 1
-const STORE_NAME = 'scans'
+const DB_VERSION = 2
+const STORE_SCANS = 'scans'
+const STORE_SESSION = 'session_scans'
 
-// открываем/создаём БД
+// открываем / создаём БД
 const dbPromise = openDB(DB_NAME, DB_VERSION, {
-  upgrade(db) {
-    if (!db.objectStoreNames.contains(STORE_NAME)) {
-      const store = db.createObjectStore(STORE_NAME, {
+  upgrade(db, oldVersion) {
+    // основная таблица со всеми сканами
+    if (!db.objectStoreNames.contains(STORE_SCANS)) {
+      const store = db.createObjectStore(STORE_SCANS, {
+        keyPath: 'id',
+        autoIncrement: true,
+      })
+      store.createIndex('box', 'box')
+      store.createIndex('ean', 'ean')
+      // уникальный индекс для пары (box, ean)
+      store.createIndex('box_ean', ['box', 'ean'], { unique: true })
+    }
+
+    // таблица для текущей "сессии"
+    if (!db.objectStoreNames.contains(STORE_SESSION)) {
+      const store = db.createObjectStore(STORE_SESSION, {
         keyPath: 'id',
         autoIncrement: true,
       })
@@ -21,71 +35,92 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
   },
 })
 
-// --- реактивные штуки ---
+// ---- реактивное состояние ----
 const scan1 = ref('') // EAN
 const scan2 = ref('') // Box
 
 const firstInput = ref(null)
 const secondInput = ref(null)
 
-const scans = ref([]) // все записи из IndexedDB
+// список только текущей сессии
+const sessionScans = ref([])
 
-// грузим всё из БД при старте
-const loadScans = async () => {
+// сообщение пользователю (ошибка / инфо)
+const message = ref('')
+const messageType = ref('') // 'error' | 'info' | ''
+
+// загружаем сессионные строки при старте
+const loadSessionScans = async () => {
   const db = await dbPromise
-  scans.value = await db.getAll(STORE_NAME)
+  sessionScans.value = await db.getAll(STORE_SESSION)
 }
 
 onMounted(async () => {
-  await loadScans()
+  await loadSessionScans()
   firstInput.value?.focus()
-})
-
-// группировка: box -> массив ean'ов
-const boxes = computed(() => {
-  const map = new Map()
-  for (const row of scans.value) {
-    if (!map.has(row.box)) {
-      map.set(row.box, [])
-    }
-    map.get(row.box).push(row.ean)
-  }
-  // превращаем Map в массив, удобный для v-for
-  return Array.from(map.entries()).map(([box, eans]) => ({ box, eans }))
 })
 
 const focusSecond = () => {
   secondInput.value?.focus()
 }
 
+const showMessage = (text, type = 'info') => {
+  message.value = text
+  messageType.value = type
+}
+
+// основное действие: добавить запись
 const handleDone = async () => {
   const ean = scan1.value.trim()
   const box = scan2.value.trim()
   if (!ean || !box) return
 
   const db = await dbPromise
+
   const record = {
     ean,
     box,
     createdAt: new Date().toISOString(),
   }
 
-  const id = await db.add(STORE_NAME, record)
-  scans.value.push({ ...record, id }) // обновляем локальное состояние
+  try {
+    // 1) Пытаемся добавить в основную таблицу (история)
+    // здесь сработает уникальный индекс и кинет ошибку на дубль
+    const id = await db.add(STORE_SCANS, record)
 
-  console.log('scan1 =', ean)
-  console.log('scan2 =', box)
+    // 2) Если всё хорошо — добавляем в сессионную таблицу
+    const sessionId = await db.add(STORE_SESSION, record)
 
-  scan1.value = ''
-  scan2.value = ''
-  firstInput.value?.focus()
+    // 3) Обновляем локальное состояние (только сессия)
+    sessionScans.value.push({ ...record, id: sessionId })
+
+    showMessage(`Добавлено: EAN ${ean} → Box ${box}`, 'info')
+
+    // очистка полей и фокус
+    scan1.value = ''
+    scan2.value = ''
+    firstInput.value?.focus()
+  } catch (e) {
+    // если был дубль по (box, ean)
+    if (e.name === 'ConstraintError') {
+      showMessage(
+        `Дубликат: такая пара EAN (${ean}) уже существует в Box ${box}.`,
+        'error',
+      )
+    } else {
+      console.error(e)
+      showMessage('Ошибка при сохранении в базу.', 'error')
+    }
+  }
 }
 
-const clearAll = async () => {
-  if (!confirm('Точно удалить все записи?')) return
+// очистить только СЕССИЮ (не всю историю!)
+const clearSession = async () => {
+  if (!confirm('Очистить данные текущей сессии? История не тронется.')) return
   const db = await dbPromise
-  await db.clear(STORE_NAME)
-  scans.value = []
+  await db.clear(STORE_SESSION)
+  sessionScans.value = []
+  showMessage('Сессионные данные очищены.', 'info')
 }
 </script>
 
@@ -124,26 +159,57 @@ EAN: {{ scan1 }}
 Box number: {{ scan2 }}
     </pre>
 
-    <button class="btn btn-primary me-2" @click="handleDone">
-      Confirm
-    </button>
-    <button class="btn btn-outline-danger btn-sm" @click="clearAll" :disabled="!scans.length">
-      Очистить всё
-    </button>
+    <div class="mb-3">
+      <button class="btn btn-primary me-2" @click="handleDone">
+        Confirm
+      </button>
+      <button
+        class="btn btn-outline-danger btn-sm"
+        @click="clearSession"
+        :disabled="!sessionScans.length"
+      >
+        Очистить текущую сессию
+      </button>
+    </div>
+
+    <!-- Сообщение пользователю -->
+    <div v-if="message" class="mb-3">
+      <div
+        class="alert"
+        :class="{
+          'alert-danger': messageType === 'error',
+          'alert-info': messageType === 'info',
+        }"
+      >
+        {{ message }}
+      </div>
+    </div>
 
     <hr />
 
-    <!-- Выводим данные: box -> список EAN -->
-    <div v-if="boxes.length">
-      <h2 class="h4 mb-3">Содержимое коробок</h2>
-      <div v-for="box in boxes" :key="box.box" class="mb-3">
-        <div class="box-title">Box: {{ box.box }}</div>
-        <ul class="mb-1">
-          <li v-for="ean in box.eans" :key="ean">{{ ean }}</li>
-        </ul>
-      </div>
+    <!-- Список только текущей сессии -->
+    <div v-if="sessionScans.length">
+      <h2 class="h4 mb-2">Текущая сессия</h2>
+      <table class="table table-sm table-striped table-dark align-middle">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>EAN</th>
+            <th>Box</th>
+            <th>Когда</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, index) in sessionScans" :key="row.id">
+            <td>{{ index + 1 }}</td>
+            <td>{{ row.ean }}</td>
+            <td>{{ row.box }}</td>
+            <td>{{ new Date(row.createdAt).toLocaleString() }}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
-    <p v-else class="text-muted mt-3">Пока нет ни одной записи.</p>
+    <p v-else class="text-muted">В этой сессии пока ничего не добавлено.</p>
   </div>
 </template>
 
@@ -160,9 +226,6 @@ Box number: {{ scan2 }}
 .field-wrapper p {
   font-size: 1.2rem;
   width: 50px;
-  font-weight: bold;
-}
-.box-title {
   font-weight: bold;
 }
 </style>
