@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
-import { openDB } from 'idb'
-import * as XLSX from 'xlsx' // added for Excel export
+import { openDB, deleteDB } from 'idb' // includes deleteDB for full reset
+import * as XLSX from 'xlsx'
 
 const DB_NAME = 'scanner-db'
 const DB_VERSION = 2
@@ -18,7 +18,6 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
       })
       scansStore.createIndex('box', 'box')
       scansStore.createIndex('ean', 'ean')
-      scansStore.createIndex('box_ean', ['box', 'ean'], { unique: true })
     }
 
     // session store (custom ids)
@@ -31,6 +30,43 @@ const dbPromise = openDB(DB_NAME, DB_VERSION, {
     }
   },
 })
+
+
+const resetDatabase = async () => {
+  const sure = confirm(
+    'Delete the local database completely (scans + session_scans)? This cannot be undone.'
+  )
+  if (!sure) return
+
+  try {
+    // drop entire IndexedDB database
+    await deleteDB(DB_NAME, {
+      blocked() {
+        alert(
+          'Database removal was blocked. Another tab with this app may still be open.'
+        )
+      },
+    })
+
+    // reset local state
+    sessionScans.value = []
+    scans.value = []
+
+    showMessage(
+      'Database deleted. It will be recreated on the next page load.',
+      'info'
+    )
+
+    // force reload to bootstrap a clean DB
+    setTimeout(() => {
+      window.location.reload()
+    }, 500)
+  } catch (e) {
+    console.error('Failed to delete database', e)
+    showMessage('Database removal failed.', 'error')
+  }
+}
+
 
 // --- reactive state ---
 const sessionScans = ref([]) // raw session records
@@ -334,14 +370,22 @@ const exportScansToExcel = async () => {
     <section class="mb-4">
       <div class="d-flex justify-content-between align-items-center mb-2">
         <h2 class="h4 mb-0">Full history (scans)</h2>
-        <button
-          class="btn btn-sm btn-success"
-          @click="exportScansToExcel"
-          :disabled="!scans.length"
-        >
-          Download Excel
-        </button>
-      </div>
+          <div class="d-flex gap-2">
+            <button
+              class="btn btn-sm btn-success"
+              @click="exportScansToExcel"
+              :disabled="!scans.length"
+            >
+              Download Excel
+            </button>
+            <button
+              class="btn btn-sm btn-outline-danger"
+              @click="resetDatabase"
+            >
+              Reset database
+            </button>
+          </div>
+        </div>
 
       <table
         v-if="scansView && scansView.length"

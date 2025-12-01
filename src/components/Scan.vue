@@ -9,27 +9,26 @@ const STORE_SCANS = 'scans'
 const STORE_SESSION = 'session_scans'
 
 // open / create DB
+
 const dbPromise = openDB(DB_NAME, DB_VERSION, {
-  upgrade(db, oldVersion) {
-    // main store with all scans
+  upgrade(db) {
+    // main store
     if (!db.objectStoreNames.contains(STORE_SCANS)) {
-      const store = db.createObjectStore(STORE_SCANS, {
+      const scansStore = db.createObjectStore(STORE_SCANS, {
         keyPath: 'id',
         autoIncrement: true,
       })
-      store.createIndex('box', 'box')
-      store.createIndex('ean', 'ean')
-      // unique index for (box, ean)
+      scansStore.createIndex('box', 'box')
+      scansStore.createIndex('ean', 'ean')
     }
 
-    // store for current session
+    // session store (custom ids)
     if (!db.objectStoreNames.contains(STORE_SESSION)) {
-      const store = db.createObjectStore(STORE_SESSION, {
+      const sessionStore = db.createObjectStore(STORE_SESSION, {
         keyPath: 'id',
-        autoIncrement: true,
       })
-      store.createIndex('box', 'box')
-      store.createIndex('ean', 'ean')
+      sessionStore.createIndex('box', 'box')
+      sessionStore.createIndex('ean', 'ean')
     }
   },
 })
@@ -76,7 +75,7 @@ const handleDone = async () => {
 
   const db = await dbPromise
 
-  const record = {
+  const recordBase = {
     ean,
     box,
     createdAt: new Date().toISOString(),
@@ -85,13 +84,13 @@ const handleDone = async () => {
   try {
     // 1) attempt to add to the main store (history)
     // unique index will throw on duplicates
-    const id = await db.add(STORE_SCANS, record)
+    const newId = await db.add(STORE_SCANS, recordBase)
+    const fullRecord = { ...recordBase, id: newId }
+    await db.add(STORE_SESSION, fullRecord)
 
-    // 2) add to the session store
-    const sessionId = await db.add(STORE_SESSION, record)
 
     // 3) update local state (session only)
-    sessionScans.value.push({ ...record, id: sessionId })
+    sessionScans.value.push({ ...recordBase, id: newId })
 
     showMessage(`Added: EAN ${ean} → Box ${box}`, 'info')
 
